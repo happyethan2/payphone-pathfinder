@@ -1376,7 +1376,10 @@ function accessHtml(a) {
 // A phone's rows, or that it isn't listed: only once the hints have loaded, so it never claims an unchecked phone
 function accessFor(id) {
   const a = hintOf(id);
-  return a ? accessHtml(a) : state.hints ? '<div class="access-row quiet"><span>Not on the Indoor List</span></div>' : '';
+  // Not on the indoor list: shown like a listed phone so every stop reads the same. No confidence
+  // level: the list only measures indoor phones, so it can't say how sure "outdoors" is.
+  return a ? accessHtml(a) : state.hints
+    ? '<div class="access-row ok"><span class="icon icon-unlock" aria-hidden="true"></span><span>Probably Outdoors</span></div>' : '';
 }
 
 // Any red line: switched off by default in the review

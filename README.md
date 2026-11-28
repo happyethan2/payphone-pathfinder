@@ -117,6 +117,8 @@ Route-finding runs on your server's CPU. A Cloudflare rate-limiting rule on `/ap
   2. The type of place and a warning, for example "University · May be closed weekends".
   3. The hours: listed opening hours from OpenStreetMap when they are known, otherwise the hours when players usually tag the phone, for example "Est. 08:00–21:00 from 42 captures". The estimate is a rough guide only.
 
+  A stop that isn't in the file shows "Probably Outdoors" in green, with no confidence level: the file only lists phones that are probably indoors or not public.
+
 The file is a fixed snapshot. This repository does not include the tool that made it. To change the list, edit the file, then run `./deploy.sh`. The file is built into the backend image, so a restart alone does not load a new file. Format:
 
 ```json
@@ -139,7 +141,7 @@ All times are the phone's local time. The app compares them with the device's cl
 
 If a phone's access is wrong or missing, report it:
 
-- During navigation, tap the flag on the navigation card. It reports the current stop, and **Report Previous Stop** reports the one you just left. Once every stop is visited, it reports the last stop.
+- During navigation, tap **Report** at the end of the current stop's access line. It reports the current stop, and **Report Previous Stop** reports the one you just left. Once every stop is visited, it reports the last stop.
 - While planning in Routing mode, tap a phone, then the **Report** chip on the map. Orienteering hides the map tools, so the chip isn't there.
 
 Choose **Indoors** (inside a building, so only open some hours), **Outdoors** (anyone can reach it any time) or **Locked** (no public access). Reporting needs your agent name in the profile, and the name must be a player in the game.
