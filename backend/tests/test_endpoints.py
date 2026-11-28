@@ -569,6 +569,40 @@ async def test_orienteer_excludes_own_and_cellmate_phones(client, mock_api):
     assert coord_str.count(";") == 4
 
 
+def _orienteer_job_ids(vroom) -> list[int]:
+    return sorted(j["id"] for j in json.loads(vroom.calls.last.request.content)["jobs"])
+
+
+async def test_orienteer_skip_switches(client, mock_api):
+    # Mine and Cellmates switched off: phones 2 and 3 become candidates; Visited skips 1 and 2
+    mock_phones_ok(mock_api)
+    mock_api.get(f"{main.PAYPHONE_API_BASE}/player/7/past-captures").mock(
+        return_value=httpx.Response(200, json={"payphoneIds": [1, 2]}))
+    mock_osrm_table_sized(mock_api, "car")
+    mock_osrm_routes(mock_api, "car")
+    vroom = mock_vroom(mock_api, job_order=[3])
+    base = {"start": {"lat": -34.92, "lon": 138.60}, "end": {"lat": -34.97, "lon": 138.65},
+            "profile": "car", "time_budget_s": 3600, "username": "GhostScout"}
+
+    r = await client.post("/api/orienteer", json={**base, "skip_mine": False, "skip_cellmates": False})
+    assert r.status_code == 200
+    assert _orienteer_job_ids(vroom) == [1, 2, 3, 4, 6]
+
+    r = await client.post("/api/orienteer", json={**base, "skip_visited": True, "skip_mine": False,
+                                                   "skip_cellmates": False})
+    assert r.status_code == 200
+    assert _orienteer_job_ids(vroom) == [3, 4, 6]
+
+
+async def test_orienteer_skip_visited_fails_without_history(client, mock_api):
+    mock_phones_ok(mock_api)
+    mock_api.get(f"{main.PAYPHONE_API_BASE}/player/7/past-captures").mock(return_value=httpx.Response(500))
+    r = await client.post("/api/orienteer", json={
+        "start": {"lat": -34.92, "lon": 138.60}, "end": {"lat": -34.97, "lon": 138.65},
+        "profile": "car", "time_budget_s": 3600, "username": "GhostScout", "skip_visited": True})
+    assert r.status_code == 503
+
+
 # ── /api/photo-coverage ─────────────────────────────────────────────
 
 async def test_photo_coverage_happy_path(client, mock_api):

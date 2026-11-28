@@ -101,8 +101,8 @@ button[aria-busy=true] .icon { mask: none; -webkit-mask: none; background: trans
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 /* Lasso filters: one bar like the Lasso/Deselect bar below it, its label saying once what the chips do */
 #lasso-chips { flex-wrap: nowrap; gap: 4px; padding: 3px; background: var(--surface); border: 1px solid var(--border); border-radius: 22px; box-shadow: 0 3px 12px rgba(0,0,0,.3); }
-#lasso-chips .chip { box-shadow: none; background: var(--raised); border-color: transparent; }  /* one outline: the bar's */
-#lasso-chips .chip[aria-pressed=true] { background: var(--accent-surface); }
+#lasso-chips .chip, #or-chips .chip { box-shadow: none; background: var(--raised); border-color: transparent; }  /* one outline: the bar's */
+#lasso-chips .chip[aria-pressed=true], #or-chips .chip[aria-pressed=true] { background: var(--accent-surface); }
 .chips-label { display: flex; align-items: center; padding: 0 6px 0 10px; font-size: 13px; font-weight: 600; color: var(--muted); }
 .chip { flex: none; min-height: 34px; padding: 6px 12px; border-radius: 17px; font-size: 13px; background: var(--surface); color: var(--muted); box-shadow: 0 3px 12px rgba(0,0,0,.25); }
 .chip .icon { width: 14px; height: 14px; flex-basis: 14px; display: none; }

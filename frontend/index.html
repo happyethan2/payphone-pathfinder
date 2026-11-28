@@ -95,6 +95,14 @@
           <input type="time" id="orienteer-arrive-by" aria-label="Arrive by"></div>
         <div class="note" id="auto-note"></div>
       </div>
+      <div class="field" id="skip-field" hidden>
+        <div class="field-head"><div class="sec-title" id="or-skip">Skip</div></div>
+        <div class="chips" id="or-chips" role="group" aria-labelledby="or-skip">
+          <button class="chip" data-skip="visited" aria-pressed="false" title="Skips every phone you have ever captured"><span class="icon icon-check" aria-hidden="true"></span>Visited</button>
+          <button class="chip" data-skip="mine" aria-pressed="true" title="Skips phones you hold right now"><span class="icon icon-check" aria-hidden="true"></span>Mine</button>
+          <button class="chip" data-skip="cellmates" aria-pressed="true" title="Skips phones held by your cellmates"><span class="icon icon-check" aria-hidden="true"></span>Cellmates</button>
+        </div>
+      </div>
     </div>
     <div class="cta-row">
       <button class="go" id="find-btn" onclick="findPlannedRoute()"></button>
@@ -326,6 +334,7 @@ const state = {
   routeMode:              'route',  // 'route' | 'orienteer'
   lastRouteExtraS:        0,        // orienteer buffer added to the displayed duration
   orienteerArriveBy:      '',       // HH:MM string for orienteer arrive-by time
+  orienteerSkip:          { visited: false, mine: true, cellmates: true },  // Orienteering's Skip chips
   lastOrienteerBufferS:   0,        // buffer used for the last orienteer solve
   mapTheme:               'dark',   // 'dark' | 'light'
   autoRotate:             true,     // settings: compass FAB may rotate the map
@@ -605,6 +614,8 @@ function renderPlan() {
   document.querySelectorAll('#mode-switch button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.mode === state.routeMode)));
   document.querySelectorAll('#profile-switch button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.profile === state.profile)));
   document.getElementById('arrive-field').hidden = !orienteer;
+  document.getElementById('skip-field').hidden = !orienteer;
+  document.querySelectorAll('#or-chips .chip').forEach(c => c.setAttribute('aria-pressed', String(state.orienteerSkip[c.dataset.skip])));
   document.getElementById('auto-note').textContent = state.username
     ? 'Optimises for the most phones within your given time window'
     : 'Needs your name, so it can skip phones you already hold';
@@ -812,6 +823,11 @@ function setPlanMode(mode) {
 document.querySelectorAll('#mode-switch button').forEach(b => b.onclick = () => setPlanMode(b.dataset.mode));
 document.querySelectorAll('#profile-switch button').forEach(b => b.onclick = () => setProfile(b.dataset.profile));
 document.getElementById('orienteer-arrive-by').addEventListener('change', () => { renderPlan(); saveSession(); });
+// Kept apart from the lasso's Skip chips: those start off, these start as Orienteering always behaved
+document.querySelectorAll('#or-chips .chip').forEach(c => c.onclick = () => {
+  state.orienteerSkip[c.dataset.skip] = !state.orienteerSkip[c.dataset.skip];
+  renderPlan(); saveSession();
+});
 
 async function findPlannedRoute(reviewed) {
   if (routeBusy || planProblem()) return;
@@ -2253,6 +2269,9 @@ async function findOrienteerRoute() {
         time_budget_s:  computeOrienteerBudget(),
         service_time_s: SERVICE_TIME_S[state.profile] || 60,
         username:       username,
+        skip_visited:   state.orienteerSkip.visited,
+        skip_mine:      state.orienteerSkip.mine,
+        skip_cellmates: state.orienteerSkip.cellmates,
       }),
     });
     if (!res.ok) throw new Error(await errorDetail(res));
@@ -3488,6 +3507,7 @@ function saveSession() {
       showPath:            state.showPath,
       playerEmoji:        state.playerEmoji,
       orienteerArriveBy: document.getElementById('orienteer-arrive-by')?.value || '',
+      orienteerSkip:     state.orienteerSkip,
     }));
   } catch (_) {}
 }
@@ -3522,6 +3542,7 @@ function restoreSession() {
       if (el) el.value = s.orienteerArriveBy;
       state.orienteerArriveBy = s.orienteerArriveBy;
     }
+    for (const k in state.orienteerSkip) if (typeof s.orienteerSkip?.[k] === 'boolean') state.orienteerSkip[k] = s.orienteerSkip[k];
     // setPlanMode called last so its saveSession() captures all fully-restored values.
     // Anything but 'orienteer' (incl. legacy 'optimal' and the old 'settings' tab) is routing.
     setPlanMode(s.routeMode === 'orienteer' ? 'orienteer' : 'route');

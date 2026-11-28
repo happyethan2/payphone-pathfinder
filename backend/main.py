@@ -282,6 +282,9 @@ class OrienteerRequest(BaseModel):
     cell: str = ""
     include_hostile: bool = True
     include_uncaptured: bool = True
+    skip_visited: bool = False      # every phone the player has ever captured (needs their history)
+    skip_mine: bool = True          # phones the player holds now
+    skip_cellmates: bool = True     # phones their cellmates hold now
     max_candidates: int = 50        # cap VROOM input; quality degrades above ~50 jobs for 1 vehicle
 
 
@@ -1360,6 +1363,8 @@ async def solve_orienteer(req: OrienteerRequest):
 
     # Classify phones
     my_player_id, cellmate_player_ids, _ = _resolve_player(data, req.username, req.cell or None)
+    # Without the history the route would include phones asked to be skipped: fail instead
+    visited = await _fetch_past_capture_ids(req.username, req.cell) if req.skip_visited else set()
 
     # Corridor ellipse filter — keep phones where dist(start,p) + dist(p,end) ≤ max_corridor
     # Conservative profile speeds so the ellipse doesn't miss reachable phones
@@ -1373,7 +1378,7 @@ async def solve_orienteer(req: OrienteerRequest):
         if len(p) <= IDX_STATUS or p[IDX_STATUS] != "active":
             continue
         status = _classify_phone(p, my_player_id, cellmate_player_ids)
-        if status in ("mine", "cellmate"):
+        if (status == "mine" and req.skip_mine) or (status == "cellmate" and req.skip_cellmates)                 or p[IDX_ID] in visited:
             continue
         if status == "hostile"    and not req.include_hostile:
             continue
