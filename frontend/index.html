@@ -1884,8 +1884,12 @@ function shareQuery() {
   const s = _encodeEndpoint(state.start), e = _encodeEndpoint(state.end);
   if (s) p.set('start', s);
   if (e) p.set('end', e);
-  for (const v of state.vias.filter(Boolean)) p.append('via', _encodeEndpoint({ lat: v.lat, lon: v.lon }));
-  if (state.selectedIds.size) p.set('ids', Array.from(state.selectedIds).join(','));
+  // Stops belong to Routing: Orienteering keeps them but doesn't route through them
+  if (state.routeMode === 'route') for (const v of state.vias.filter(Boolean)) p.append('via', _encodeEndpoint({ lat: v.lat, lon: v.lon }));
+  // During a route, the phones it visits: an Orienteering route's were never selected, so
+  // sharing the selection gave a link with no phones (or an old, unrelated selection)
+  const ids = inNav() ? state.routeOrderedIds : [...state.selectedIds];
+  if (ids.length) p.set('ids', ids.join(','));
   // Commas are legal unencoded in a query string (RFC 3986 sub-delims) and
   // URLSearchParams escapes them anyway. Put them back: these links get
   // pasted into Discord, and %2C x198 is a lot of noise for no benefit.
@@ -1945,6 +1949,8 @@ function applyShareParams(p) {
   state.start = _decodeEndpoint(rawStart);
   state.end   = _decodeEndpoint(rawEnd);
   state.vias  = rawVias.map(_decodeEndpoint).filter(Boolean).slice(0, MAX_VIAS).map(({ lat, lon }) => ({ lat, lon }));
+  // The phones are the plan: a recipient left in Orienteering would route past them
+  if (state.selectedIds.size) setPlanMode('route');
   // The recipient's own stored route has nothing to do with this selection;
   // loadPhones() would otherwise redraw it straight over the shared one.
   state.lastRoute       = null;
