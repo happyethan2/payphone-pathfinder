@@ -135,6 +135,21 @@ The file is a fixed snapshot. This repository does not include the tool that mad
 
 All times are the phone's local time. The app compares them with the device's clock.
 
+### Phone reports
+
+If a phone's access is wrong or missing, report it:
+
+- During navigation, tap the flag on the navigation card. It reports the current stop, and **Report Previous Stop** reports the one you just left. Once every stop is visited, it reports the last stop.
+- While planning in Routing mode, tap a phone, then the **Report** chip on the map. Orienteering hides the map tools, so the chip isn't there.
+
+Choose **Indoors** (inside a building, so only open some hours), **Outdoors** (anyone can reach it any time) or **Locked** (no public access). Reporting needs your agent name in the profile, and the name must be a player in the game.
+
+A report sends the phone, your choice, your agent name and this server's web address to the Pathfinder developer's server. It sends no locations or IP addresses. Reports are checked by hand and arrive later as a change to `hints.json`. If you sent the wrong choice, send the right one: the newest report wins.
+
+To turn reporting off on your server, set `REPORTS_URL=off` in `.env`, then run `./deploy.sh`. The Report buttons go away.
+
+The server that collects reports sets `REPORTS_FILE=/app/reports/reports.jsonl` instead: it stores each report as one JSON line and sends nothing on. Read them with `docker compose exec backend tail -n 50 /app/reports/reports.jsonl`. The file stops taking reports at 5 MB, so move it aside after a review. It is kept in the `reports` Docker volume, which `docker compose down -v` deletes.
+
 ### Address search
 
 The start and end fields search for addresses with [Photon](https://github.com/komoot/photon), through this app's backend (`/api/geocode`). By default, the backend uses komoot's free public server at photon.komoot.io. That server is for light use. The backend caches each search for one day and limits results to Australia.

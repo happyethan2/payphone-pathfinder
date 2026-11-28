@@ -36,7 +36,10 @@
 <!-- ── Selection tools: picking phones happens on the map ──────── -->
 <div id="tool-dock">
   <button id="review-back" class="chip" hidden onclick="this.hidden = true; findPlannedRoute()">Back to Review</button>
-  <button id="photo-chip" class="chip" hidden onclick="openPhotoViewer(Number(this.dataset.id), 0)"><span class="icon icon-camera" aria-hidden="true"></span><span></span></button>
+  <div id="tap-chips" class="chips" hidden>
+    <button id="photo-chip" class="chip" hidden onclick="openPhotoViewer(Number(this.dataset.id), 0)"><span class="icon icon-camera" aria-hidden="true"></span><span></span></button>
+    <button id="report-chip" class="chip" hidden onclick="openReport(Number(this.dataset.id))"><span class="icon icon-flag" aria-hidden="true"></span><span></span></button>
+  </div>
   <div id="path-chips" class="chips" role="group" aria-labelledby="path-label" hidden>
     <span class="chips-label" id="path-label">Along Path:</span>
     <button class="chip" onclick="selectAlongPath(0.5)">500 m</button>
@@ -115,8 +118,11 @@
     <div class="nav-head">
       <div class="wp wp-active" id="nav-badge"></div>
       <div><div class="nav-title" id="nav-title"></div><div class="nav-stats" id="route-stats"></div></div>
-      <button class="nav-share" id="nav-photos" onclick="togglePhotoStrip()" aria-label="Wiki photos of this stop" title="Wiki Photos" aria-expanded="false" aria-controls="photo-strip" hidden><span class="icon icon-camera" aria-hidden="true"></span></button>
-      <button class="nav-share" onclick="shareSelection()" aria-label="Copy share link" title="Copy Share Link"><span class="icon icon-share" aria-hidden="true"></span></button>
+      <span class="nav-btns">
+        <button class="nav-share" id="nav-photos" onclick="togglePhotoStrip()" aria-label="Wiki photos of this stop" title="Wiki Photos" aria-expanded="false" aria-controls="photo-strip" hidden><span class="icon icon-camera" aria-hidden="true"></span></button>
+        <button class="nav-share" id="nav-report" onclick="reportStop()" aria-label="Report this phone's access" title="Report Access" hidden><span class="icon icon-flag" aria-hidden="true"></span></button>
+        <button class="nav-share" onclick="shareSelection()" aria-label="Copy share link" title="Copy Share Link"><span class="icon icon-share" aria-hidden="true"></span></button>
+      </span>
     </div>
     <div class="access-line" id="access-line" role="status" hidden></div>
     <div class="leg-row" id="leg-row">
@@ -211,6 +217,10 @@
     <div class="about-line" id="about-version">Unknown</div>
     <div class="about-line" id="about-latest" hidden></div>
   </div>
+  <div class="field" id="about-reports">
+    <div class="sec-title">Reports</div>
+    <div class="about-line">Reports (the phone, what you found, your agent name and this server's web address) go to the Pathfinder developer's server to correct the indoor phone list. This server's host can turn reporting off.</div>
+  </div>
   <div class="field">
     <div class="sec-title">Credits</div>
     <div class="about-line">Map data <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">&copy; OpenStreetMap contributors</a></div>
@@ -227,6 +237,20 @@
     <div id="locked-list"></div>
   </div>
   <div class="cta-row"><button class="go" onclick="confirmLocked()">Find Route</button></div>
+</div>
+
+<div class="popover" id="pop-report" role="dialog" aria-modal="true" aria-labelledby="pop-report-h" hidden>
+  <div class="popover-head"><h2 id="pop-report-h"></h2><button class="text-btn" onclick="closePopover()">Cancel</button></div>
+  <div class="field">
+    <div class="access-line" id="report-now" hidden></div>
+    <div id="report-opts">
+      <button onclick="sendReport('indoor')"><span class="t">Indoors</span><span class="s">Inside a building, so only open some hours</span></button>
+      <button onclick="sendReport('outdoor')"><span class="t">Outdoors</span><span class="s">Outside, anyone can reach it any time</span></button>
+      <button onclick="sendReport('locked')"><span class="t">Locked</span><span class="s">No public access: staff only or fenced off</span></button>
+    </div>
+    <button class="text-btn" id="report-prev" hidden onclick="openReport(Number(this.dataset.id))"></button>
+    <div class="note">Sent to the Pathfinder developer with your agent name, and checked by hand.</div>
+  </div>
 </div>
 
 <!-- ── Start/end search (full screen on mobile, over the panel on desktop) ── -->
@@ -447,6 +471,9 @@ function mapInk() { return MAP_INK[state.mapTheme] || MAP_INK.dark; }
 // unconfigured instance behaves exactly as it does today (watermark and all).
 const CARTO_KEY = (window.PP_CONFIG && window.PP_CONFIG.cartoApiKey) || '';
 const CARTO_Q   = CARTO_KEY ? `?key=${encodeURIComponent(CARTO_KEY)}` : '';
+// An older backend sends no flag: no Report buttons, as it has no /api/report
+const REPORTS_ON = !!window.PP_CONFIG?.reports;
+document.getElementById('nav-report').hidden = document.getElementById('about-reports').hidden = !REPORTS_ON;
 const TILE_URLS = {
   dark:  `https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png${CARTO_Q}`,
   light: `https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png${CARTO_Q}`,
@@ -1405,6 +1432,38 @@ function confirmLocked() {
   findPlannedRoute(true);
 }
 
+// ── Phone reports: a player's verdict on a phone's access, to the developer for the indoor list ──
+const VERDICTS = { indoor: 'Indoors', outdoor: 'Outdoors', locked: 'Locked' };
+let reportId = null;  // bound when the sheet opens, so a capture moving the stop on can't change it
+function openReport(id, prevId) {
+  if (!state.username) { toast('Add your agent name to report phones'); openPopover('avatar'); return; }
+  reportId = id;
+  document.getElementById('pop-report-h').textContent = `Report #${id}`;
+  const now = document.getElementById('report-now'), a = hintOf(id);
+  now.hidden = !a;
+  if (a) now.innerHTML = accessHtml(a);
+  const prev = document.getElementById('report-prev');
+  prev.hidden = prevId == null;
+  if (prevId != null) { prev.dataset.id = prevId; prev.textContent = `Report Previous Stop · #${prevId}`; }
+  openPopover('report');
+}
+// The flag on the nav card: the stop you're heading to (the last one once all are visited)
+function reportStop() {
+  const ids = state.routeOrderedIds, p = state.routeProgress;
+  if (ids[p] === undefined) openReport(ids[p - 1]);
+  else openReport(ids[p], p > 0 ? ids[p - 1] : null);
+}
+async function sendReport(verdict) {
+  const id = reportId;
+  closePopover();
+  let res;
+  try {
+    res = await fetch('/api/report', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone_id: id, verdict, agent: state.username }) });
+  } catch (_) { toast("Couldn't send the report. Check your connection."); return; }
+  toast(res.ok ? `Reported #${id} as ${VERDICTS[verdict]}. Thanks!` : await errorDetail(res));
+}
+
 // About page: this server's version (git describe, from deploy.sh) and the latest release on GitHub
 async function loadVersion() {
   let v;
@@ -1562,7 +1621,7 @@ function onMarkerClick(phone) {
     setEndpoint(state.pickWhich, { lat: phone.lat, lon: phone.lon, phone_id: phone.id, label: `Phone #${phone.id}` });
     return;
   }
-  setPhotoChip(phone.id);
+  setTapChips(phone.id);
   if (inNav() || routeBusy) return;  // the plan is hidden while navigating, and fixed while a route is found
   if (state.routeMode === 'orienteer') return;  // orienteering picks its own phones
   const adding = !state.selectedIds.has(phone.id);
@@ -2713,17 +2772,21 @@ async function photosOrToast(id) {
     state.wikiPhotoIds?.delete(Number(id));  // the coverage list was out of date: hide its buttons
     toast(`No wiki photos of #${id} yet`);
   } catch (e) { toast(e.message); }
-  if (Number(document.getElementById('photo-chip').dataset.id) === id) setPhotoChip(id);
+  if (Number(document.getElementById('photo-chip').dataset.id) === id) setTapChips(id);
   if (inNav()) renderPhotoBtn();
   return null;
 }
 
-// Planning: a chip in the tool dock for the last phone you tapped, when it has photos
-function setPhotoChip(id) {
-  const chip = document.getElementById('photo-chip');
+// Planning: chips in the tool dock for the last phone you tapped: its photos, when it has some, and Report
+function setTapChips(id) {
+  const chip = document.getElementById('photo-chip'), report = document.getElementById('report-chip');
   chip.hidden = !hasPhotos(id);
   chip.dataset.id = id;
   chip.lastElementChild.textContent = `Photos · #${id}`;
+  report.hidden = !REPORTS_ON;
+  report.dataset.id = id;
+  report.lastElementChild.textContent = `Report · #${id}`;
+  document.getElementById('tap-chips').hidden = chip.hidden && report.hidden;
 }
 
 // Navigating: the camera button on the card opens a strip of the current stop's photos

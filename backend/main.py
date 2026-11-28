@@ -1,4 +1,5 @@
 import asyncio
+import ipaddress
 import json
 import logging
 import math
@@ -15,7 +16,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
-from typing import Optional
+from typing import Literal, Optional
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -97,6 +98,12 @@ CARTO_API_KEY      = os.getenv("CARTO_API_KEY", "")
 # at it — the request format is identical. A blank value in .env means the default.
 PHOTON_URL = (os.getenv("PHOTON_URL") or "https://photon.komoot.io").rstrip("/")
 AU_BBOX    = "112.9,-43.8,153.7,-10.6"   # minLon,minLat,maxLon,maxLat
+
+# Phone-access reports. REPORTS_FILE set makes this instance the collector: it stores
+# reports there and never forwards, so the developer's server can't loop to itself.
+# Otherwise it relays them to REPORTS_URL; "off" turns reporting off (blank means the default).
+REPORTS_URL  = os.getenv("REPORTS_URL") or "https://pathfinder.happyethan.me/api/report"
+REPORTS_FILE = os.getenv("REPORTS_FILE", "")
 
 # Must match --max-table-size in docker-compose.yml
 MAX_TABLE_COORDS = int(os.getenv("MAX_TABLE_COORDS", "200"))
@@ -217,6 +224,24 @@ _GEO_CACHE_MAX: int   = 500
 _GEO_TIMEOUT: float   = 5.0
 _GEO_HEADERS = {"User-Agent": "payphone-pathfinder (self-hosted; https://github.com/happyethan2/payphone-pathfinder)"}
 
+# ---------------------------------------------------------------------------
+# Phone reports (POST /api/report). No per-IP limits: behind the tunnel every client
+# shares one address, at the collector each relay is one address, and CF-Connecting-IP
+# can be forged off Cloudflare. Strict fields, a global cap, dedupe and review by hand instead.
+# ponytail: one global cap, so a flood blocks everyone's reports for a minute; per-relay caps if that bites
+# ponytail: dedupe is in memory, so a restart lets repeats through; review by hand catches them
+# ponytail: no queue/retry, a failed send is a toast and the player taps again
+# ponytail: a full file stops intake until it's moved aside; rotate it if reports ever get busy
+# ---------------------------------------------------------------------------
+_REPORT_TIMES: deque = deque()     # monotonic times of recently accepted reports
+_REPORT_LIMIT: int      = 20
+_REPORT_WINDOW: float   = 60.0
+_REPORTS_SEEN: dict[tuple, tuple[str, float]] = {}  # (phone, agent lowercased) -> (last verdict, accepted at)
+_REPORT_DEDUPE_S: float = 24 * 3600
+_REPORTS_SEEN_MAX: int  = 2000
+_REPORTS_MAX_BYTES: int = 5_000_000
+_REPORT_TIMEOUT: float  = 8.0
+
 
 def reset_caches() -> None:
     """Reset all module-level cache state. Used by the test suite.
@@ -228,11 +253,13 @@ def reset_caches() -> None:
     global _PHONES_CACHE, _PHONES_CACHE_AT, _PHONES_FETCHED_AT, _PHONES_FETCHED_WALL, _PHONES_FAIL_UNTIL, _PHONES_FAILS
     global _PHOTO_CACHE, _PHOTO_CACHE_AT, _PHOTO_FAIL_UNTIL
     global _CAPTURES_CACHE, _CAPTURES_FAIL_UNTIL
-    global _GEO_CACHE, _HINTS, _LATEST, _PHONE_CACHE, _PATH_CACHE
+    global _GEO_CACHE, _HINTS, _LATEST, _PHONE_CACHE, _PATH_CACHE, _REPORTS_SEEN
     _HTTP              = None
     _PHONE_CACHE       = {}
     _PATH_CACHE        = {}
     _PHOTO_FETCHES.clear()
+    _REPORTS_SEEN      = {}
+    _REPORT_TIMES.clear()
     _LATEST            = None
     _PHONES_CACHE      = None
     _PHONES_CACHE_AT   = 0.0
@@ -286,6 +313,14 @@ class OrienteerRequest(BaseModel):
     skip_mine: bool = True          # phones the player holds now
     skip_cellmates: bool = True     # phones their cellmates hold now
     max_candidates: int = 50        # cap VROOM input; quality degrades above ~50 jobs for 1 vehicle
+
+
+class ReportRequest(BaseModel):
+    # The shape community relays send the collector: keep accepting it, they update only at releases
+    phone_id: int = Field(ge=1, le=2_147_483_647)
+    verdict:  Literal["indoor", "outdoor", "locked"]
+    agent:    str = Field(min_length=1, max_length=40)
+    via:      Optional[str] = Field(default=None, pattern=r"^[a-z0-9.-]{1,64}$")  # set by a relay
 
 
 # ---------------------------------------------------------------------------
@@ -886,6 +921,87 @@ async def get_past_captures(
 ):
     ids = await _fetch_past_capture_ids(username, cell)
     return {"captured": sorted(ids)}
+
+
+def _reports_on() -> bool:
+    return bool(REPORTS_FILE) or REPORTS_URL.lower() != "off"
+
+
+def _instance_name(request: Request) -> str:
+    """This server's web address as a report's label. Never an IP: those are a host's, not a name."""
+    try:
+        host = (request.url.hostname or "").lower()
+    except ValueError:  # a malformed Host such as "[x"
+        return "unknown"
+    try:
+        ipaddress.ip_address(host)
+        return "ip"
+    except ValueError:
+        return host if re.fullmatch(r"[a-z0-9.-]{1,64}", host) else "unknown"
+
+
+def _store_report(rec: dict) -> None:
+    try:
+        if os.path.isfile(REPORTS_FILE) and os.path.getsize(REPORTS_FILE) >= _REPORTS_MAX_BYTES:
+            logger.warning("Reports file %s is full; move it aside to take more", REPORTS_FILE)
+            raise HTTPException(503, "Reports can't be saved right now. Try again later.")
+        with open(REPORTS_FILE, "a", encoding="utf-8") as f:
+            # ASCII-only: escapes the newlines and U+2028/U+0085 a game name may hold, so one record per line
+            f.write(json.dumps(rec) + "\n")
+    except OSError as e:
+        logger.warning("Can't write reports file %s: %s", REPORTS_FILE, e)
+        raise HTTPException(503, "Reports can't be saved right now. Try again later.") from e
+
+
+async def _forward_report(body: dict) -> None:
+    try:
+        resp = await _http().post(REPORTS_URL, json=body, headers=_GEO_HEADERS, timeout=_REPORT_TIMEOUT)
+        resp.raise_for_status()  # a redirect raises too: it would drop the POST body
+    except (httpx.HTTPError, httpx.InvalidURL) as e:  # InvalidURL: a mistyped REPORTS_URL
+        # Caught here so the generic handler doesn't blame OSRM/Vroom
+        status = getattr(getattr(e, "response", None), "status_code", None)
+        logger.warning("Report forward failed: %s %s: %s", status, type(e).__name__, e)
+        raise HTTPException(502, "Couldn't send the report to the Pathfinder server. Try again later.") from e
+
+
+@app.post("/api/report")
+async def report_phone(req: ReportRequest, request: Request):
+    """A player's verdict on a phone's access, for correcting the indoor list by hand."""
+    if not _reports_on():
+        raise HTTPException(503, "Reporting is off on this server")
+    if req.via and not REPORTS_FILE:
+        raise HTTPException(400, "This server doesn't collect reports")  # a relay pointed at a relay: stop here
+    data = await _fetch_phones_data()
+    if not any(len(p) > IDX_ID and p[IDX_ID] == req.phone_id for p in data.get("payphones", [])):
+        raise HTTPException(404, f"Phone #{req.phone_id} isn't in the game")
+    me, _, players = _resolve_player(data, req.agent.strip(), None)
+    if not me:
+        raise HTTPException(422, "That agent name isn't in the game. Check it in your profile.")
+    agent = players[me]["name"]
+
+    # Keyed without the verdict so a change of mind (indoor, outdoor, indoor) is always stored: newest wins
+    key = (req.phone_id, agent.lower())
+    now = time.monotonic()
+    seen = _REPORTS_SEEN.get(key)
+    if seen is not None and seen[0] == req.verdict and now - seen[1] < _REPORT_DEDUPE_S:
+        return {"ok": True}
+    while _REPORT_TIMES and now - _REPORT_TIMES[0] > _REPORT_WINDOW:
+        _REPORT_TIMES.popleft()
+    if len(_REPORT_TIMES) >= _REPORT_LIMIT:
+        raise HTTPException(429, "Lots of reports right now. Try again in a minute.")
+    _REPORT_TIMES.append(now)  # failed sends count too, so a retry storm can't hammer the collector
+
+    if REPORTS_FILE:
+        _store_report({"ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "phone": req.phone_id,
+                       "verdict": req.verdict, "agent": agent, "via": req.via or _instance_name(request)})
+    else:
+        await _forward_report({"phone_id": req.phone_id, "verdict": req.verdict, "agent": agent,
+                               "via": _instance_name(request)})
+    _REPORTS_SEEN.pop(key, None)  # re-insert so dict order stays oldest-first
+    if len(_REPORTS_SEEN) >= _REPORTS_SEEN_MAX:
+        del _REPORTS_SEEN[next(iter(_REPORTS_SEEN))]
+    _REPORTS_SEEN[key] = (req.verdict, now)
+    return {"ok": True}
 
 
 @app.get("/api/phones")
@@ -1491,7 +1607,7 @@ async def serve_config_js():
     get host config into top-level code (TILE_URLS is built synchronously, before
     any fetch could resolve) with no flash of unkeyed tiles.
     """
-    payload = json.dumps({"cartoApiKey": CARTO_API_KEY})
+    payload = json.dumps({"cartoApiKey": CARTO_API_KEY, "reports": _reports_on()})
     return Response(
         content=f"window.PP_CONFIG = {payload};\n",
         media_type="application/javascript",

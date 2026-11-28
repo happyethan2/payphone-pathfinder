@@ -48,6 +48,7 @@ services:
     volumes:
       - ./frontend:/app/frontend:ro
       - ./backend/certs:/app/certs:ro
+      - reports:/app/reports   # phone reports; written only where REPORTS_FILE points here (the developer's collector)
     env_file:
       - .env
     environment:
@@ -82,3 +83,6 @@ services:
 networks:
   payphone-net:
     driver: bridge
+
+volumes:
+  reports:

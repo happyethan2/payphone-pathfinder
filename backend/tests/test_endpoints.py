@@ -1,5 +1,6 @@
 """Endpoint contract tests with all upstreams (game API, OSRM, Vroom) mocked."""
 import json
+import re
 import time
 
 import httpx
@@ -1194,3 +1195,169 @@ async def test_capture_check_ignores_odd_photo_data(client, mock_api):
         _mock_phone(mock_api, pid, {"captured_by": 7, "photos": photos})
     r = await client.get("/api/capture-check", params={"username": "GhostScout", "ids": "1,4,6"})
     assert r.json() == {"mine": [1, 4, 6]}
+
+
+# ── /api/report ─────────────────────────────────────────────────────
+
+COLLECTOR = "https://collector.test/api/report"
+REPORT = {"phone_id": 4, "verdict": "indoor", "agent": "GhostScout"}
+
+
+def _relay(monkeypatch, mock_api):
+    # Both set every time: load_dotenv reads the repo .env
+    monkeypatch.setattr(main, "REPORTS_FILE", "")
+    monkeypatch.setattr(main, "REPORTS_URL", COLLECTOR)
+    mock_phones_ok(mock_api)
+    return mock_api.post(COLLECTOR).mock(return_value=httpx.Response(200, json={"ok": True}))
+
+
+def _collector(monkeypatch, tmp_path, mock_api):
+    path = tmp_path / "r.jsonl"
+    route = _relay(monkeypatch, mock_api)
+    monkeypatch.setattr(main, "REPORTS_FILE", str(path))
+    return path, route
+
+
+def _lines(path):
+    return [json.loads(l) for l in path.read_text(encoding="utf-8").splitlines()] if path.exists() else []
+
+
+async def test_report_rejects_bad_input(client, mock_api, monkeypatch):
+    fwd = _relay(monkeypatch, mock_api)
+    bad = [{**REPORT, "verdict": "maybe"}, {**REPORT, "agent": ""}, {**REPORT, "agent": "x" * 41},
+           {**REPORT, "phone_id": "abc"}, {**REPORT, "phone_id": 0},
+           {"phone_id": 4, "verdict": "indoor"}, {**REPORT, "via": "Evil Host"}]
+    for body in bad:
+        r = await client.post("/api/report", json=body)
+        assert r.status_code == 422, body
+    r = await client.post("/api/report", json={**REPORT, "phone_id": 999})
+    assert r.status_code == 404 and "#999" in r.json()["detail"]
+    r = await client.post("/api/report", json={**REPORT, "agent": "Nobody"})
+    assert r.status_code == 422 and "agent name" in r.json()["detail"]
+    assert not fwd.called
+
+
+async def test_report_relay_forwards(client, mock_api, monkeypatch):
+    fwd = _relay(monkeypatch, mock_api)
+    r = await client.post("/api/report", json={**REPORT, "agent": "ghostscout"})
+    assert r.status_code == 200 and r.json() == {"ok": True}
+    assert json.loads(fwd.calls.last.request.content) == {
+        "phone_id": 4, "verdict": "indoor", "agent": "GhostScout", "via": "test"}
+    r = await client.post("/api/report", json={**REPORT, "verdict": "locked"},
+                          headers={"host": "192.168.1.5:8000"})
+    assert r.status_code == 200
+    assert json.loads(fwd.calls.last.request.content)["via"] == "ip"
+
+
+async def test_report_relay_loop_guard(client, mock_api, monkeypatch):
+    fwd = _relay(monkeypatch, mock_api)
+    r = await client.post("/api/report", json={**REPORT, "via": "pp.example.org"})
+    assert r.status_code == 400
+    assert not fwd.called
+
+
+async def test_report_collector_stores(client, mock_api, monkeypatch, tmp_path):
+    path, fwd = _collector(monkeypatch, tmp_path, mock_api)
+    r = await client.post("/api/report", json=REPORT)
+    assert r.status_code == 200
+    (rec,) = _lines(path)
+    assert set(rec) == {"ts", "phone", "verdict", "agent", "via"}
+    assert rec["via"] == "test" and rec["phone"] == 4 and rec["agent"] == "GhostScout"
+    assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", rec["ts"])
+    r = await client.post("/api/report", json={**REPORT, "verdict": "outdoor", "via": "pp.example.org"})
+    assert r.status_code == 200
+    assert [l["via"] for l in _lines(path)] == ["test", "pp.example.org"]
+    assert not fwd.called  # a collector never forwards
+
+
+async def test_report_dedupe(client, mock_api, monkeypatch, tmp_path):
+    path, _ = _collector(monkeypatch, tmp_path, mock_api)
+    for agent in ("GhostScout", "GHOSTSCOUT"):
+        r = await client.post("/api/report", json={**REPORT, "agent": agent})
+        assert r.status_code == 200 and r.json() == {"ok": True}
+    assert len(_lines(path)) == 1
+    await client.post("/api/report", json={**REPORT, "verdict": "outdoor"})
+    assert len(_lines(path)) == 2
+    await client.post("/api/report", json=REPORT)  # back to indoor: a correction, so it's stored
+    assert [l["verdict"] for l in _lines(path)] == ["indoor", "outdoor", "indoor"]
+
+    main._REPORTS_SEEN.clear()
+    fwd = _relay(monkeypatch, mock_api)
+    for _ in range(2):
+        assert (await client.post("/api/report", json=REPORT)).status_code == 200
+    assert fwd.call_count == 1
+
+
+async def test_report_forward_failure_is_502(client, mock_api, monkeypatch):
+    fwd = _relay(monkeypatch, mock_api)
+    for effect in (httpx.Response(500), httpx.ConnectError("down")):
+        fwd.mock(side_effect=[effect])
+        r = await client.post("/api/report", json=REPORT)
+        assert r.status_code == 502
+        assert "Pathfinder" in r.json()["detail"] and "OSRM" not in r.json()["detail"]
+
+
+async def test_report_failed_forward_not_deduped(client, mock_api, monkeypatch):
+    fwd = _relay(monkeypatch, mock_api)
+    fwd.mock(side_effect=[httpx.Response(500), httpx.Response(200)])
+    assert (await client.post("/api/report", json=REPORT)).status_code == 502
+    assert (await client.post("/api/report", json=REPORT)).status_code == 200
+    assert fwd.call_count == 2
+    assert (await client.post("/api/report", json=REPORT)).status_code == 200
+    assert fwd.call_count == 2
+
+
+async def test_report_global_cap(client, mock_api, monkeypatch, tmp_path):
+    fwd = _relay(monkeypatch, mock_api)
+    main._REPORT_TIMES.extend([time.monotonic()] * main._REPORT_LIMIT)
+    assert (await client.post("/api/report", json=REPORT)).status_code == 429
+    assert not fwd.called
+    path, _ = _collector(monkeypatch, tmp_path, mock_api)
+    assert (await client.post("/api/report", json=REPORT)).status_code == 429
+    assert not path.exists()
+
+
+async def test_report_store_full_or_unwritable(client, mock_api, monkeypatch, tmp_path):
+    path, _ = _collector(monkeypatch, tmp_path, mock_api)
+    monkeypatch.setattr(main, "_REPORTS_MAX_BYTES", 10)
+    path.write_text("x" * 10)
+    assert (await client.post("/api/report", json=REPORT)).status_code == 503
+    assert path.read_text() == "x" * 10
+    monkeypatch.setattr(main, "REPORTS_FILE", str(tmp_path / "missing" / "r.jsonl"))
+    assert (await client.post("/api/report", json=REPORT)).status_code == 503
+
+
+async def test_report_disabled(client, mock_api, monkeypatch, tmp_path):
+    fwd = _relay(monkeypatch, mock_api)
+    monkeypatch.setattr(main, "REPORTS_URL", "off")
+    assert (await client.post("/api/report", json=REPORT)).status_code == 503
+    assert not fwd.called
+    assert '"reports": false' in (await client.get("/api/config.js")).text
+    monkeypatch.setattr(main, "REPORTS_URL", COLLECTOR)
+    assert '"reports": true' in (await client.get("/api/config.js")).text
+    path = tmp_path / "r.jsonl"
+    monkeypatch.setattr(main, "REPORTS_URL", "off")
+    monkeypatch.setattr(main, "REPORTS_FILE", str(path))
+    assert '"reports": true' in (await client.get("/api/config.js")).text
+    assert (await client.post("/api/report", json=REPORT)).status_code == 200
+    assert len(_lines(path)) == 1
+
+
+async def test_report_odd_name_and_url(client, mock_api, monkeypatch, tmp_path):
+    _relay(monkeypatch, mock_api)
+    monkeypatch.setattr(main, "REPORTS_URL", "http://collector.test:abc/api/report")  # InvalidURL
+    r = await client.post("/api/report", json={**REPORT, "verdict": "locked"})
+    assert r.status_code == 502 and "Pathfinder" in r.json()["detail"]
+
+    # A game name with line separators still lands as one ASCII line
+    odd = "Odd Na\u0085me"
+    main.reset_caches()
+    path, _ = _collector(monkeypatch, tmp_path, mock_api)
+    mock_api.get(main.PHONES_URL).mock(return_value=httpx.Response(
+        200, content=json.dumps({**SAMPLE_PHONES, "players": {"7": {"name": odd}}})))
+    r = await client.post("/api/report", content=json.dumps({**REPORT, "agent": odd.lower()}),
+                          headers={"Content-Type": "application/json"})
+    assert r.status_code == 200
+    raw = path.read_bytes()
+    assert raw.isascii() and raw.count(b"\n") == 1
+    assert _lines(path)[0]["agent"] == odd
