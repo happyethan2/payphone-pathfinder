@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import ipaddress
 import json
 import logging
@@ -1621,10 +1622,21 @@ async def serve_config_js():
 
 @app.get("/")
 async def serve_index():
-    """Serve index.html with no-cache headers so browsers always get the latest version."""
-    from fastapi.responses import FileResponse
-    return FileResponse(
-        os.path.join(FRONTEND_DIR, "index.html"),
+    """Serve index.html with no-cache headers so browsers always get the latest version.
+
+    The stylesheet link gets ?v=<hash of styles.css>: Cloudflare's browser TTL overrides
+    our no-cache on static files, so only a new URL is sure to fetch a changed one. Hashed
+    per request, not at startup, because a frontend-only deploy doesn't restart this process."""
+    with open(os.path.join(FRONTEND_DIR, "index.html"), encoding="utf-8") as f:
+        html = f.read()
+    try:
+        with open(os.path.join(FRONTEND_DIR, "styles.css"), "rb") as f:
+            v = hashlib.sha256(f.read()).hexdigest()[:10]
+        html = html.replace('href="styles.css"', f'href="styles.css?v={v}"', 1)
+    except OSError:
+        pass  # gone for a moment (a checkout of the live tree): the plain link beats a 500
+    return Response(
+        content=html,
         media_type="text/html",
         headers={
             "Cache-Control": "no-cache, no-store, must-revalidate",

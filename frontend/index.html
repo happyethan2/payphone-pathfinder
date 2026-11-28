@@ -12,8 +12,8 @@
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet-minimap/3.6.1/Control.MiniMap.min.css">
   <link rel="preload" href="fonts/Satoshi-Regular.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="fonts/satoshi.css">
-  <!-- ?v skips copies browsers cached before static files were served no-cache -->
-  <link rel="stylesheet" href="styles.css?v=2">
+  <!-- serve_index adds ?v=<hash of styles.css>, so a cached copy can't outlive a change -->
+  <link rel="stylesheet" href="styles.css">
 </head>
 <body>
 
@@ -117,14 +117,14 @@
     <div id="photo-strip" hidden></div>
     <div class="nav-head">
       <div class="wp wp-active" id="nav-badge"></div>
-      <div><div class="nav-title" id="nav-title"></div><div class="nav-stats" id="route-stats"></div></div>
+      <div class="nav-title" id="nav-title"></div>
+      <div class="nav-stats" id="route-stats"></div>
       <span class="nav-btns">
         <button class="nav-share" id="nav-photos" onclick="togglePhotoStrip()" aria-label="Wiki photos of this stop" title="Wiki Photos" aria-expanded="false" aria-controls="photo-strip" hidden><span class="icon icon-camera" aria-hidden="true"></span></button>
-        <button class="nav-share" id="nav-report" onclick="reportStop()" aria-label="Report this phone's access" title="Report Access" hidden><span class="icon icon-flag" aria-hidden="true"></span></button>
         <button class="nav-share" onclick="shareSelection()" aria-label="Copy share link" title="Copy Share Link"><span class="icon icon-share" aria-hidden="true"></span></button>
       </span>
     </div>
-    <div class="access-line" id="access-line" role="status" hidden></div>
+    <div class="access-wrap" id="access-wrap" hidden><div class="access-line" id="access-line" role="status"></div><button id="nav-report" onclick="reportStop()" aria-label="Report this phone's access" title="Report Access" hidden><span class="icon icon-flag" aria-hidden="true"></span>Report</button></div>
     <div class="leg-row" id="leg-row">
       <button id="leg-prev" aria-label="Previous leg" onclick="changeLeg(-1)"><span class="icon icon-chevron-left" aria-hidden="true"></span></button>
       <span id="leg-label"></span>
@@ -242,11 +242,11 @@
 <div class="popover" id="pop-report" role="dialog" aria-modal="true" aria-labelledby="pop-report-h" hidden>
   <div class="popover-head"><h2 id="pop-report-h"></h2><button class="text-btn" onclick="closePopover()">Cancel</button></div>
   <div class="field">
-    <div class="access-line" id="report-now" hidden></div>
+    <div class="access-line" id="report-now"></div>
     <div id="report-opts">
-      <button onclick="sendReport('indoor')"><span class="t">Indoors</span><span class="s">Inside a building, so only open some hours</span></button>
-      <button onclick="sendReport('outdoor')"><span class="t">Outdoors</span><span class="s">Outside, anyone can reach it any time</span></button>
-      <button onclick="sendReport('locked')"><span class="t">Locked</span><span class="s">No public access: staff only or fenced off</span></button>
+      <button data-verdict="indoor" onclick="sendReport('indoor')"><span class="t">Indoors</span><span class="s">Inside a building, so only open some hours</span></button>
+      <button data-verdict="outdoor" onclick="sendReport('outdoor')"><span class="t">Outdoors</span><span class="s">Outside, anyone can reach it any time</span></button>
+      <button data-verdict="locked" onclick="sendReport('locked')"><span class="t">Locked</span><span class="s">No public access: staff only or fenced off</span></button>
     </div>
     <button class="text-btn" id="report-prev" hidden onclick="openReport(Number(this.dataset.id))"></button>
     <div class="note">Sent to the Pathfinder developer with your agent name, and checked by hand.</div>
@@ -1335,11 +1335,12 @@ function accessLines(a) {
     shut = (!!a.days && !a.days.includes(dow)) || !(f < t ? min >= f && min < t : min >= f || min < t);
   }
   const lines = [];
+  // ' · ' keeps each · with the text before it, so a wrapped line never starts with one
   if (a.kind) {
     const head = a.kind === 'never' ? 'Possibly Not Public' : shut ? 'Probably Locked' : 'Probably Indoors';
-    lines.push({ text: `${head} · Confidence: ${a.conf === 'high' ? 'High' : 'Medium'}`, cls: shut || a.kind === 'never' ? 'now' : '' });
+    lines.push({ text: `${head} · Confidence: ${a.conf === 'high' ? 'High' : 'Medium'}`, cls: shut || a.kind === 'never' ? 'now' : '' });
   }
-  const place = [a.place, a.warn].filter(Boolean).join(' · ');
+  const place = [a.place, a.warn].filter(Boolean).join(' · ');
   if (place) lines.push({ text: place, cls: a.warn === 'May not be public' || a.warn === 'May be airside' ? 'place now' : 'place' });
   if (today) {
     const all = today.length === 1 && today[0][0] === 0 && today[0][1] === 1440;
@@ -1351,14 +1352,19 @@ function accessLines(a) {
   return lines;
 }
 
-// The lines under the nav card's stop row, for the stop you're heading to
+// The lines under the nav card's stop row, for the stop you're heading to, beside its Report button.
+// With reports on the row always shows: the last stop once all are visited, as Report opens it.
 function renderAccessLine() {
-  const el = document.getElementById('access-line');
-  const id = state.routeOrderedIds[state.routeProgress];
+  const ids = state.routeOrderedIds, p = state.routeProgress;
+  const id = ids[p], target = id ?? ids[p - 1];
   const a  = id === undefined ? null : hintOf(id);
   document.getElementById('nav-badge').classList.toggle('wp-indoor', !!a?.kind);
-  el.hidden = !a;
-  if (a) el.innerHTML = accessHtml(a);
+  document.getElementById('access-wrap').hidden = !a && (!REPORTS_ON || target === undefined);
+  const el = document.getElementById('access-line'), html = id === undefined
+    ? `<div class="access-row quiet"><span>Last Stop · #${target}</span></div>` : accessFor(id);
+  // Only on a change: it's a live region, redrawn by every phone refresh. Compared with what we last
+  // wrote, as innerHTML reads back differently (&nbsp;, quotes).
+  if (html !== el._html) el.innerHTML = el._html = html;
 }
 
 // A hint's rows: lock for indoors, warning sign for a warning-only phone; later rows line up with the first row's text
@@ -1366,6 +1372,11 @@ function accessHtml(a) {
   const icon = a.kind ? 'icon-lock' : 'icon-warning';
   return accessLines(a).map((l, i) => `<div class="access-row ${l.cls}">`
     + `${i ? '' : `<span class="icon ${icon}" aria-hidden="true"></span>`}<span>${escapeHtml(l.text)}</span></div>`).join('');
+}
+// A phone's rows, or that it isn't listed: only once the hints have loaded, so it never claims an unchecked phone
+function accessFor(id) {
+  const a = hintOf(id);
+  return a ? accessHtml(a) : state.hints ? '<div class="access-row quiet"><span>Not on the Indoor List</span></div>' : '';
 }
 
 // Any red line: switched off by default in the review
@@ -1440,8 +1451,11 @@ function openReport(id, prevId) {
   reportId = id;
   document.getElementById('pop-report-h').textContent = `Report #${id}`;
   const now = document.getElementById('report-now'), a = hintOf(id);
-  now.hidden = !a;
-  if (a) now.innerHTML = accessHtml(a);
+  now.innerHTML = accessFor(id);
+  now.hidden = !now.innerHTML;
+  // Tag the verdict the indoor list already gives, so a report says whether it agrees
+  const listed = { indoor: 'indoor', never: 'locked' }[a?.kind];
+  document.querySelectorAll('#report-opts button').forEach(b => b.classList.toggle('listed', b.dataset.verdict === listed));
   const prev = document.getElementById('report-prev');
   prev.hidden = prevId == null;
   if (prevId != null) { prev.dataset.id = prevId; prev.textContent = `Report Previous Stop · #${prevId}`; }

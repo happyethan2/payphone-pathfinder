@@ -1,7 +1,9 @@
 """Endpoint contract tests with all upstreams (game API, OSRM, Vroom) mocked."""
+import hashlib
 import json
 import re
 import time
+from pathlib import Path
 
 import httpx
 import pytest
@@ -522,6 +524,30 @@ async def test_config_js_blank_key_is_valid_js(client, monkeypatch):
 
     assert r.status_code == 200
     assert '"cartoApiKey": ""' in r.text
+
+
+# ── / (index.html) ──────────────────────────────────────────────────
+
+async def test_index_links_stylesheet_by_content_hash(client, tmp_path, monkeypatch):
+    # The real index.html, so its link text can't drift from what serve_index rewrites
+    real = Path(__file__).resolve().parents[2] / "frontend" / "index.html"
+    (tmp_path / "index.html").write_bytes(real.read_bytes())
+    css = tmp_path / "styles.css"
+    css.write_bytes(b"a {}")
+    monkeypatch.setattr(main, "FRONTEND_DIR", str(tmp_path))
+
+    r = await client.get("/")
+    assert f'href="styles.css?v={hashlib.sha256(b"a {}").hexdigest()[:10]}"' in r.text
+    assert 'href="styles.css"' not in r.text
+    assert r.headers["cache-control"] == "no-cache, no-store, must-revalidate"
+
+    css.write_bytes(b"b {}")  # a frontend deploy: the next page load names the new file, no restart
+    r = await client.get("/")
+    assert f'href="styles.css?v={hashlib.sha256(b"b {}").hexdigest()[:10]}"' in r.text
+
+    css.unlink()  # mid-checkout: still the page, with the plain link
+    r = await client.get("/")
+    assert r.status_code == 200 and 'href="styles.css"' in r.text
 
 
 # ── /api/orienteer ──────────────────────────────────────────────────

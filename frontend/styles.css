@@ -169,12 +169,22 @@ body.picking #sheet { transform: translateY(110%); }
 #share-btn { flex: none; width: 48px; }
 
 /* Navigate card */
-.nav-head { display: flex; align-items: center; gap: 12px; padding: 16px 0 12px; }
-.nav-head .wp { width: 36px; height: 36px; font-size: 15px; flex: none; }
-.nav-btns { display: flex; margin-left: auto; }  /* the buttons sit together at the right; a hidden one leaves no gap */
+/* Stats run under the buttons too: beside two 44px buttons the text column is only 180px on a
+   360px phone (140 at 320), too narrow for "65.4 km · 3h 02m · arrive 12:39 pm" */
+.nav-head { display: grid; grid-template: "badge title btns" auto "badge stats stats" auto / auto minmax(0, 1fr) auto;
+  align-items: center; column-gap: 12px; padding: 16px 0 12px; }
+.nav-head .wp { grid-area: badge; width: 36px; height: 36px; font-size: 15px; }
+/* 44px to tap but 24px of row height, so the title row stays a line tall; a hidden button leaves no gap */
+.nav-btns { grid-area: btns; display: flex; margin-block: -10px; }
 .nav-share { flex: none; width: 44px; padding: 0; border: 0; background: transparent; color: var(--accent); }
-.nav-title { font-size: 17px; font-weight: 700; color: var(--text); }
-.nav-stats { font-size: 13px; color: var(--muted); margin-top: 2px; font-variant-numeric: tabular-nums; }
+/* They overhang the stats row by 10px, so no state may paint a box: the icon shows it, and the focus ring hugs it */
+.nav-share:is(:hover, :active):not(:disabled) { background: transparent; color: var(--text); }
+.nav-share:active:not(:disabled) { opacity: .6; }
+.nav-share:focus-visible { outline-offset: -11px; }
+/* Ellipsis only as a last resort, for extreme text scaling */
+.nav-title, .nav-stats { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nav-title { grid-area: title; font-size: 17px; font-weight: 700; color: var(--text); }
+.nav-stats { grid-area: stats; font-size: 13px; color: var(--muted); margin-top: 2px; font-variant-numeric: tabular-nums; }
 /* Wide halves so the leg arrows are easy to hit; swiping the card also changes leg */
 .leg-row { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; margin-bottom: 10px; background: var(--raised); border-radius: 8px; }
 .leg-row button { width: 100%; min-height: 44px; border: 0; background: transparent; padding: 0 12px; border-radius: 8px; }
@@ -298,7 +308,7 @@ body.picking #tool-dock { display: none; }
 .wp.wp-indoor { outline: 2px dashed var(--ink-indoor, #e5e7eb); outline-offset: 2px; }
 .nav-head .wp.wp-indoor { outline-color: #f5b041; }
 
-/* The current stop's access lines: up to three full-width rows, each one line that never wraps.
+/* A stop's access lines: up to three rows, one line each with an ellipsis (wrapped on the nav card and report sheet).
    Rows after the first line up with the first row's text, past its icon. */
 .access-line { display: flex; flex-direction: column; gap: 2px; margin: -2px 0 10px; min-width: 0; }
 .access-row { display: flex; align-items: center; gap: 6px; min-width: 0; padding-left: 21px; font-size: 13px; font-weight: 600; color: #f5b041; }
@@ -308,6 +318,17 @@ body.picking #tool-dock { display: none; }
 .access-row.now { color: #efa29a; }
 .access-row.place { font-weight: 500; }
 .access-row.hours { font-size: 12px; font-weight: 400; color: var(--muted); }
+.access-row.quiet { font-weight: 500; color: var(--muted); }
+/* Nav card and report sheet: the lines wrap (balanced) rather than cut off; the review list keeps one line each */
+:is(#access-line, #report-now) .access-row { align-items: flex-start; }
+:is(#access-line, #report-now) .access-row .icon { margin-top: 1px; }
+:is(#access-line, #report-now) .access-row span:last-child { white-space: normal; text-wrap: balance; }
+/* The lines with the stop's Report button beside them, never under them */
+.access-wrap { display: flex; align-items: center; gap: 12px; margin: -2px 0 10px; }
+.access-wrap .access-line { flex: 1; margin: 0; }
+#nav-report { position: relative; flex: none; min-height: 36px; padding: 0 14px 0 12px; gap: 6px; border-radius: 18px; }
+#nav-report::after { content: ""; position: absolute; inset: -5px -1px; }  /* 44px to tap, 36px to look at */
+#nav-report .icon { width: 14px; height: 14px; flex-basis: 14px; }
 
 /* ── Start/end markers: round = start, square = end; no colour ── */
 .ep { background: #fff; border: 2px solid #101112; border-radius: 50%; box-shadow: 0 1px 5px rgba(0,0,0,.5); }
@@ -412,11 +433,17 @@ body.picking #tool-dock { display: none; }
 .pv-next { right: 12px; }
 .pv-caption { position: absolute; left: 0; right: 0; bottom: 0; padding: 12px 16px max(12px, env(safe-area-inset-bottom)); text-align: center; font-size: 13px; color: var(--text); background: linear-gradient(transparent, rgba(0,0,0,.7)); pointer-events: none; }
 .pv-caption a { color: var(--accent); pointer-events: auto; }
-#photo-chip, #report-chip { color: var(--text); }
+#photo-chip, #report-chip, #nav-report { color: var(--text); }
 #photo-chip .icon, #report-chip .icon { display: inline-block; }
+/* Verdict cards: the word in the access-line colour for that meaning, what it means muted below */
 #report-opts { display: grid; gap: 8px; }
-#report-opts button { flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; }
-#report-opts .t { font-size: 14px; color: var(--text); }
-#report-opts .s { font-size: 12px; color: var(--muted); }
-#report-prev { margin-top: 8px; }
+#report-opts button { flex-direction: column; align-items: flex-start; gap: 4px; padding: 12px 14px; border-radius: 10px; text-align: left; }
+#report-opts .t { display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 700; }
+#report-opts [data-verdict=indoor] .t { color: #f5b041; }
+#report-opts [data-verdict=outdoor] .t { color: var(--success); }
+#report-opts [data-verdict=locked] .t { color: var(--danger); }
+#report-opts .s { font-size: 12px; line-height: 1.4; color: var(--muted); }
+/* What the indoor list already says, so a report can agree or not */
+#report-opts .listed .t::after { content: "Listed"; padding: 2px 8px; border-radius: 9px; background: var(--accent-surface); color: #d5e5f7; font-size: 11px; font-weight: 700; }
+#report-prev { margin: 8px 0 0 -8px; min-height: 44px; }  /* text lines up with the cards */
 #pop-report .access-line { margin: 0 0 12px; }
