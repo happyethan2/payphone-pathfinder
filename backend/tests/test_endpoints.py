@@ -574,7 +574,8 @@ def _orienteer_job_ids(vroom) -> list[int]:
 
 
 async def test_orienteer_skip_switches(client, mock_api):
-    # Mine and Cellmates switched off: phones 2 and 3 become candidates; Visited skips 1 and 2
+    # Past captures 1 (unheld now) and 2 (mine). Mine and Cellmates decide phones 2 and 3;
+    # skipping visited phones only drops 1
     mock_phones_ok(mock_api)
     mock_api.get(f"{main.PAYPHONE_API_BASE}/player/7/past-captures").mock(
         return_value=httpx.Response(200, json={"payphoneIds": [1, 2]}))
@@ -591,7 +592,11 @@ async def test_orienteer_skip_switches(client, mock_api):
     r = await client.post("/api/orienteer", json={**base, "skip_visited": True, "skip_mine": False,
                                                    "skip_cellmates": False})
     assert r.status_code == 200
-    assert _orienteer_job_ids(vroom) == [3, 4, 6]
+    assert _orienteer_job_ids(vroom) == [2, 3, 4, 6]
+
+    r = await client.post("/api/orienteer", json={**base, "skip_visited": True})
+    assert r.status_code == 200
+    assert _orienteer_job_ids(vroom) == [4, 6]
 
 
 async def test_orienteer_skip_visited_fails_without_history(client, mock_api):
