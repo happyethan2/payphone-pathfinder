@@ -295,14 +295,15 @@ async def test_route_unreachable_phone_clear_error(client, mock_api):
     durations = _matrix(4)
     durations[0][1] = UNREACH  # start → phone 1 impossible
     mock_osrm_table(mock_api, "foot", durations)
+    _mock_phone(mock_api, 1, {"address": " 557 ALBANY HWY  NR LANCASTER, MCKAIL "})
 
     r = await client.post("/api/route", json={
         "phone_ids": [1, 4], "profile": "foot", **ROUTE_START_END,
     })
 
     assert r.status_code == 400
-    assert "#1" in r.json()["detail"]
-    assert "foot" in r.json()["detail"]
+    assert r.json()["detail"] == ("1 selected phone can't be reached by foot: "
+                                  "#1 (557 ALBANY HWY NR LANCASTER, MCKAIL). Deselect it or switch transport mode.")
 
 
 async def test_route_disconnected_endpoints_clear_error(client, mock_api):
@@ -454,9 +455,10 @@ async def test_route_open_unreachable_phone_clear_error(client, mock_api):
     durations = _matrix(3)
     durations[0][1] = UNREACH
     mock_osrm_table(mock_api, "car", durations)
+    _mock_phone(mock_api, 1, status=503)  # the game can't say where it is: the id still names it
     r = await client.post("/api/route", json={"phone_ids": [1, 4], "profile": "car", **OPEN_START})
     assert r.status_code == 400
-    assert "#1" in r.json()["detail"]
+    assert "can't be reached by car: #1. Deselect it" in r.json()["detail"]
 
 
 async def test_route_open_only_phone_is_start(client, mock_api):
@@ -927,7 +929,7 @@ async def test_route_unreachable_phone_in_second_section(client, mock_api):
     r = await client.post("/api/route", json={"phone_ids": [1, 4, 6], "profile": "car",
                                               **ROUTE_START_END, "vias": [VIA_46]})
     assert r.status_code == 400
-    assert r.json()["detail"].startswith("1 selected phone(s) can't be reached by car: #6.")
+    assert r.json()["detail"].startswith("1 selected phone can't be reached by car: #6.")
 
 
 async def test_route_osrm_noroute_is_400(client, mock_api):

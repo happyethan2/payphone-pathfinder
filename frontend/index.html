@@ -859,7 +859,7 @@ function toast(msg, undo) {
   btn.hidden = !undo;
   btn.onclick = () => { hideToast(); undo(); };
   toastEl.hidden = false;
-  toastTimer = setTimeout(hideToast, undo ? 6000 : 3000);
+  toastTimer = setTimeout(hideToast, undo ? 6000 : Math.min(10_000, Math.max(3000, msg.length * 50)));  // long errors get time to read
 }
 {
   let y0 = null;

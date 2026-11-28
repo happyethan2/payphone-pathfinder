@@ -791,8 +791,10 @@ def _trim_phone(d: dict) -> dict:
                            "medium": ph["medium"], "full": ph["full"]})
     rank = {t: i for i, t in enumerate(PHOTO_ORDER)}
     photos.sort(key=lambda ph: rank.get(ph["type"], len(PHOTO_ORDER)))
+    addr = d.get("address")
     return {
         "holder":   str(by) if by not in (None, 0, "0", "") else None,
+        "address":  " ".join(addr.split())[:80] or None if isinstance(addr, str) else None,  # the game's listing
         "wiki_url": f"{WIKI_BASE}wiki/Payphone:{cab}" if re.fullmatch(r"[A-Za-z0-9_-]{1,40}", cab) else None,
         "photos":   photos,
     }
@@ -1085,12 +1087,19 @@ async def _route_section(
         or (end_idx is not None and durations[ci][end_idx] >= UNREACHABLE)
     ]
     if unreachable:
-        shown = ", ".join(f"#{pid}" for pid in unreachable[:10])
-        more  = f" (+{len(unreachable) - 10} more)" if len(unreachable) > 10 else ""
+        # An id means nothing to a player: name the first few by their listing. A phone the game
+        # can't answer for right now keeps just its id.
+        found = await asyncio.gather(*(_phone_detail(pid, _PHOTOS_MAX_AGE) for pid in unreachable[:3]),
+                                     return_exceptions=True)
+        addrs = [d.get("address") if isinstance(d, dict) else None for d in found]
+        shown = ", ".join(f"#{pid} ({a})" if a else f"#{pid}"
+                          for pid, a in zip(unreachable[:10], addrs + [None] * 7))
+        n     = len(unreachable)
+        more  = f" (+{n - 10} more)" if n > 10 else ""
         raise HTTPException(
             400,
-            f"{len(unreachable)} selected phone(s) can't be reached by {profile}: "
-            f"{shown}{more}. Deselect them or switch transport mode.",
+            f"{n} selected phone{'' if n == 1 else 's'} can't be reached by {profile}: "
+            f"{shown}{more}. Deselect {'it' if n == 1 else 'them'} or switch transport mode.",
         )
 
     # Vroom TSP solve — skipped when there is nothing left to order.
