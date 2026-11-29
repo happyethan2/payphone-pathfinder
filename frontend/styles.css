@@ -449,3 +449,4 @@ body.picking #tool-dock { display: none; }
 #report-opts .listed .t::after { content: "Listed"; padding: 2px 8px; border-radius: 9px; background: var(--accent-surface); color: #d5e5f7; font-size: 11px; font-weight: 700; }
 #report-prev { margin: 8px 0 0 -8px; min-height: 44px; }  /* text lines up with the cards */
 #pop-report .access-line { margin: 0 0 12px; }
+#report-note { margin-bottom: 12px; }

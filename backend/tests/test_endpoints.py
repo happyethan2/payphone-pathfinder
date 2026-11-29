@@ -1252,7 +1252,7 @@ async def test_report_rejects_bad_input(client, mock_api, monkeypatch):
     fwd = _relay(monkeypatch, mock_api)
     bad = [{**REPORT, "verdict": "maybe"}, {**REPORT, "agent": ""}, {**REPORT, "agent": "x" * 41},
            {**REPORT, "phone_id": "abc"}, {**REPORT, "phone_id": 0},
-           {"phone_id": 4, "verdict": "indoor"}, {**REPORT, "via": "Evil Host"}]
+           {"phone_id": 4, "verdict": "indoor"}, {**REPORT, "via": "Evil Host"}, {**REPORT, "note": "x" * 141}]
     for body in bad:
         r = await client.post("/api/report", json=body)
         assert r.status_code == 422, body
@@ -1268,7 +1268,7 @@ async def test_report_relay_forwards(client, mock_api, monkeypatch):
     r = await client.post("/api/report", json={**REPORT, "agent": "ghostscout"})
     assert r.status_code == 200 and r.json() == {"ok": True}
     assert json.loads(fwd.calls.last.request.content) == {
-        "phone_id": 4, "verdict": "indoor", "agent": "GhostScout", "via": "test"}
+        "phone_id": 4, "verdict": "indoor", "agent": "GhostScout", "via": "test", "note": None}
     r = await client.post("/api/report", json={**REPORT, "verdict": "locked"},
                           headers={"host": "192.168.1.5:8000"})
     assert r.status_code == 200
@@ -1287,7 +1287,7 @@ async def test_report_collector_stores(client, mock_api, monkeypatch, tmp_path):
     r = await client.post("/api/report", json=REPORT)
     assert r.status_code == 200
     (rec,) = _lines(path)
-    assert set(rec) == {"ts", "phone", "verdict", "agent", "via"}
+    assert set(rec) == {"ts", "phone", "verdict", "agent", "via", "note"} and rec["note"] is None
     assert rec["via"] == "test" and rec["phone"] == 4 and rec["agent"] == "GhostScout"
     assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", rec["ts"])
     r = await client.post("/api/report", json={**REPORT, "verdict": "outdoor", "via": "pp.example.org"})
@@ -1306,6 +1306,10 @@ async def test_report_dedupe(client, mock_api, monkeypatch, tmp_path):
     assert len(_lines(path)) == 2
     await client.post("/api/report", json=REPORT)  # back to indoor: a correction, so it's stored
     assert [l["verdict"] for l in _lines(path)] == ["indoor", "outdoor", "indoor"]
+    # Same verdict with a new note is stored (whitespace tidied); repeating that note isn't
+    for _ in range(2):
+        await client.post("/api/report", json={**REPORT, "note": "  open 24/7,\n hospital foyer "})
+    assert [l["note"] for l in _lines(path)] == [None, None, None, "open 24/7, hospital foyer"]
 
     main._REPORTS_SEEN.clear()
     fwd = _relay(monkeypatch, mock_api)

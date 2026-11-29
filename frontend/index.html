@@ -219,7 +219,7 @@
   </div>
   <div class="field" id="about-reports">
     <div class="sec-title">Reports</div>
-    <div class="about-line">Reports (the phone, what you found, your agent name and this server's web address) go to the Pathfinder developer's server to correct the indoor phone list. This server's host can turn reporting off.</div>
+    <div class="about-line">Reports (the phone, what you found, any note you add, your agent name and this server's web address) go to the Pathfinder developer's server to correct the indoor phone list. This server's host can turn reporting off.</div>
   </div>
   <div class="field">
     <div class="sec-title">Credits</div>
@@ -243,6 +243,7 @@
   <div class="popover-head"><h2 id="pop-report-h"></h2><button class="text-btn" onclick="closePopover()">Cancel</button></div>
   <div class="field">
     <div class="access-line" id="report-now"></div>
+    <input type="text" id="report-note" maxlength="140" placeholder="Add a note (optional)" aria-label="Note for the developer, optional" autocomplete="off" enterkeyhint="done">
     <div id="report-opts">
       <button data-verdict="indoor" onclick="sendReport('indoor')"><span class="t">Indoors</span><span class="s">Inside a building, so only open some hours</span></button>
       <button data-verdict="outdoor" onclick="sendReport('outdoor')"><span class="t">Outdoors</span><span class="s">Outside, anyone can reach it any time</span></button>
@@ -986,6 +987,9 @@ function saveName(value) {
   toast(name ? `Phones coloured for ${name}` : 'Name removed — phones uncoloured');
   loadPhones();
 }
+document.getElementById('report-note').addEventListener('keydown', e => {
+  if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); }  // put the keyboard away; a choice sends
+});
 document.getElementById('name-input').addEventListener('keydown', e => {
   if (e.key === 'Enter') { e.preventDefault(); saveName(e.target.value); closePopover(); }
 });
@@ -1451,6 +1455,7 @@ let reportId = null;  // bound when the sheet opens, so a capture moving the sto
 function openReport(id, prevId) {
   if (!state.username) { toast('Add your agent name to report phones'); openPopover('avatar'); return; }
   reportId = id;
+  document.getElementById('report-note').value = '';
   document.getElementById('pop-report-h').textContent = `Report #${id}`;
   const now = document.getElementById('report-now'), a = hintOf(id);
   now.innerHTML = accessFor(id);
@@ -1470,12 +1475,12 @@ function reportStop() {
   else openReport(ids[p], p > 0 ? ids[p - 1] : null);
 }
 async function sendReport(verdict) {
-  const id = reportId;
+  const id = reportId, note = document.getElementById('report-note').value.trim();
   closePopover();
   let res;
   try {
     res = await fetch('/api/report', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ phone_id: id, verdict, agent: state.username }) });
+      body: JSON.stringify({ phone_id: id, verdict, agent: state.username, ...(note && { note }) }) });
   } catch (_) { toast("Couldn't send the report. Check your connection."); return; }
   toast(res.ok ? `Reported #${id} as ${VERDICTS[verdict]}. Thanks!` : await errorDetail(res));
 }

@@ -237,7 +237,7 @@ _GEO_HEADERS = {"User-Agent": "payphone-pathfinder (self-hosted; https://github.
 _REPORT_TIMES: deque = deque()     # monotonic times of recently accepted reports
 _REPORT_LIMIT: int      = 20
 _REPORT_WINDOW: float   = 60.0
-_REPORTS_SEEN: dict[tuple, tuple[str, float]] = {}  # (phone, agent lowercased) -> (last verdict, accepted at)
+_REPORTS_SEEN: dict[tuple, tuple] = {}  # (phone, agent lowercased) -> (last verdict, its note, accepted at)
 _REPORT_DEDUPE_S: float = 24 * 3600
 _REPORTS_SEEN_MAX: int  = 2000
 _REPORTS_MAX_BYTES: int = 5_000_000
@@ -322,6 +322,7 @@ class ReportRequest(BaseModel):
     verdict:  Literal["indoor", "outdoor", "locked"]
     agent:    str = Field(min_length=1, max_length=40)
     via:      Optional[str] = Field(default=None, pattern=r"^[a-z0-9.-]{1,64}$")  # set by a relay
+    note:     Optional[str] = Field(default=None, max_length=140)  # optional free text, read only by the developer
 
 
 # ---------------------------------------------------------------------------
@@ -979,12 +980,13 @@ async def report_phone(req: ReportRequest, request: Request):
     if not me:
         raise HTTPException(422, "That agent name isn't in the game. Check it in your profile.")
     agent = players[me]["name"]
+    note = " ".join((req.note or "").split()) or None  # one line, so it reads cleanly in the file
 
     # Keyed without the verdict so a change of mind (indoor, outdoor, indoor) is always stored: newest wins
     key = (req.phone_id, agent.lower())
     now = time.monotonic()
     seen = _REPORTS_SEEN.get(key)
-    if seen is not None and seen[0] == req.verdict and now - seen[1] < _REPORT_DEDUPE_S:
+    if seen is not None and seen[:2] == (req.verdict, note) and now - seen[2] < _REPORT_DEDUPE_S:
         return {"ok": True}
     while _REPORT_TIMES and now - _REPORT_TIMES[0] > _REPORT_WINDOW:
         _REPORT_TIMES.popleft()
@@ -994,14 +996,14 @@ async def report_phone(req: ReportRequest, request: Request):
 
     if REPORTS_FILE:
         _store_report({"ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "phone": req.phone_id,
-                       "verdict": req.verdict, "agent": agent, "via": req.via or _instance_name(request)})
+                       "verdict": req.verdict, "agent": agent, "via": req.via or _instance_name(request), "note": note})
     else:
         await _forward_report({"phone_id": req.phone_id, "verdict": req.verdict, "agent": agent,
-                               "via": _instance_name(request)})
+                               "via": _instance_name(request), "note": note})
     _REPORTS_SEEN.pop(key, None)  # re-insert so dict order stays oldest-first
     if len(_REPORTS_SEEN) >= _REPORTS_SEEN_MAX:
         del _REPORTS_SEEN[next(iter(_REPORTS_SEEN))]
-    _REPORTS_SEEN[key] = (req.verdict, now)
+    _REPORTS_SEEN[key] = (req.verdict, note, now)
     return {"ok": True}
 
 
