@@ -9,7 +9,7 @@
 //     .then(() => self.registration.unregister())));
 // Browsers check sw.js on every visit, so each one drops it (and its caches) on its next load.
 
-const SHELL = 'shell-v2';  // bump when SHELL_URLS changes: old shell caches are deleted on activate
+const SHELL = 'shell-v3';  // bump when SHELL_URLS changes: old shell caches are deleted on activate
 const SHELL_URLS = [
   '/', 'styles.css','fonts/satoshi.css', 'fonts/Satoshi-Regular.woff2', 'fonts/Satoshi-Medium.woff2',
   'fonts/Satoshi-Bold.woff2', 'icon.png', 'manifest.json', '/api/config.js', '/api/phone-hints',
